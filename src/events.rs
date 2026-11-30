@@ -94,7 +94,7 @@ fn fling_step(handle: HWND) -> Option<PlatformInput> {
 }
 
 /// Time constant of the exponential ease-out (≈95 % of a notch within 3τ).
-const SMOOTH_TAU: f32 = 0.055;
+const SMOOTH_TAU: f32 = 0.040;
 
 /// The next slice of a pending smooth scroll for `handle`, if any.
 fn smooth_step(handle: HWND) -> Option<PlatformInput> {
@@ -106,7 +106,7 @@ fn smooth_step(handle: HWND) -> Option<PlatformInput> {
         let dt = (now - s.last).as_secs_f32().clamp(0.001, 0.05);
         s.last = now;
         let k = 1.0 - (-dt / SMOOTH_TAU).exp();
-        let done = s.remaining.x.abs() < 0.04 && s.remaining.y.abs() < 0.04;
+        let done = s.remaining.x.abs() < 0.1 && s.remaining.y.abs() < 0.1;
         let step = if done { s.remaining } else { Point { x: s.remaining.x * k, y: s.remaining.y * k } };
         s.remaining.x -= step.x;
         s.remaining.y -= step.y;
