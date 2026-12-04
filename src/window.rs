@@ -1224,6 +1224,13 @@ impl WindowsWindowInner {
     }
 }
 
+/// rustyfiles fork: whether the left or the right mouse button is down right now (the buttons themselves, whatever a message says).
+fn mouse_button_held() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    let down = |vk: i32| (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0;
+    down(VK_LBUTTON.0 as i32) || down(VK_RBUTTON.0 as i32)
+}
+
 #[implement(IDropTarget)]
 struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>, RefCell<SmallVec<[PathBuf; 2]>>);
 
@@ -1369,6 +1376,21 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         let idata_obj = pdataobj.ok()?;
+        // rustyfiles fork: a drop while a mouse button is still held is not the user's. A drop comes when the drag's source takes
+        // the button for released; when it is wrong about that (rustyfiles issue 1072: "passing over a folder tab can move the
+        // file into that tab's folder before I release the mouse button") the files would be moved to wherever the pointer
+        // happened to be. Such a drop is refused, as if the drag had left the window, and the log says so.
+        if mouse_button_held() {
+            log::warn!("a drop arrived while a mouse button is still down: it is not taken");
+            unsafe {
+                *pdweffect = DROPEFFECT_NONE;
+                self.0.drop_target_helper.DragLeave().log_err();
+            }
+            DRAG_OVER.set(0);
+            crate::dnd_hint::clear_allowed();
+            self.handle_drag_drop(PlatformInput::FileDrop(FileDropEvent::Exited));
+            return Ok(());
+        }
         let mut cursor_position = POINT { x: pt.x, y: pt.y };
         unsafe {
             // (COPY on purpose: the application does the copy or move itself, see dnd_hint.rs; MOVE only where the source allows
