@@ -665,6 +665,7 @@ impl Drop for WindowsWindow {
                 // closed by the user, the window is already destroyed (and its drop target
                 // revoked in WM_DESTROY); closed by the app, it goes now
                 if unsafe { IsWindow(Some(handle)).as_bool() } {
+                    this.leave_drag_before_closing();
                     unsafe {
                         RevokeDragDrop(handle).log_err();
                         DestroyWindow(handle).log_err();
@@ -1200,6 +1201,29 @@ impl accesskit::ActionHandler for A11yActionHandler {
     }
 }
 
+thread_local! {
+    /// rustyfiles fork: the window the drop target helper was last told a drag entered and has not been told it left (0: none).
+    /// The helper is one for all the windows of the thread, and it is what shows the drag's picture over our windows. A window
+    /// that is destroyed with a drag over it never gets `DragLeave` (its drop target is revoked first), so nobody told the helper,
+    /// and the picture stayed on the screen for as long as the process lived: rustyfiles issue 80, "the file icon remains stuck
+    /// on the screen" after Alt+Tab in the middle of a drag, when the Dock's switcher closed under the pointer. Measured with
+    /// rf-win's `dragimage_probe`: `DragEnter`, then the window destroyed, leaves a visible `SysDragImage` window even after the
+    /// drag's objects are gone; with `DragLeave` first, none.
+    static DRAG_OVER: Cell<isize> = const { Cell::new(0) };
+}
+
+impl WindowsWindowInner {
+    /// rustyfiles fork: called before this window's drop target is revoked. If a drag is over the window, the helper is told the
+    /// drag left it, so the drag's picture is put away (see `DRAG_OVER`).
+    pub(crate) fn leave_drag_before_closing(&self) {
+        if DRAG_OVER.get() == self.hwnd.0 as isize {
+            DRAG_OVER.set(0);
+            unsafe { self.drop_target_helper.DragLeave().log_err() };
+            crate::dnd_hint::clear_allowed();
+        }
+    }
+}
+
 #[implement(IDropTarget)]
 struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>, RefCell<SmallVec<[PathBuf; 2]>>);
 
@@ -1288,6 +1312,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 .drop_target_helper
                 .DragEnter(self.0.hwnd, idata_obj, &cursor_position, *pdweffect)
                 .log_err();
+            DRAG_OVER.set(self.0.hwnd.0 as isize);
         }
         Ok(())
     }
@@ -1328,6 +1353,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         unsafe {
             self.0.drop_target_helper.DragLeave().log_err();
         }
+        DRAG_OVER.set(0);
         crate::dnd_hint::clear_allowed();
         let input = PlatformInput::FileDrop(FileDropEvent::Exited);
         self.handle_drag_drop(input);
@@ -1352,6 +1378,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 .drop_target_helper
                 .Drop(idata_obj, &cursor_position, *pdweffect)
                 .log_err();
+            DRAG_OVER.set(0);
             ScreenToClient(self.0.hwnd, &mut cursor_position)
                 .ok()
                 .log_err();
