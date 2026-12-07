@@ -1296,6 +1296,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
             if let Some(paths) = read_drag_paths(idata_obj, false) {
                 // rustyfiles fork: app-chosen effect, one the source allows (see dnd_hint.rs)
                 crate::dnd_hint::set_allowed(*pdweffect);
+                crate::dnd_hint::note_keys(grfkeystate);
                 *pdweffect = crate::dnd_hint::choose(grfkeystate, *pdweffect);
                 *self.1.borrow_mut() = paths.clone();
                 let mut cursor_position = cursor_position;
@@ -1334,6 +1335,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         unsafe {
             // rustyfiles fork: app-chosen effect, one the source allows (see dnd_hint.rs)
             crate::dnd_hint::set_allowed(*pdweffect);
+            crate::dnd_hint::note_keys(grfkeystate);
             *pdweffect = crate::dnd_hint::choose(grfkeystate, *pdweffect);
             self.0
                 .drop_target_helper
